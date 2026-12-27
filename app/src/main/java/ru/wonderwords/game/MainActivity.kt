@@ -1071,8 +1071,11 @@ class MainActivity : Activity() {
             cell.text = w.text[i].toString()
             cell.background = cellFoundBg
             cell.setTextColor(cellText)
+            // клетка стартует маленькой и вырастает до полного размера
+            cell.scaleX = 0.3f
+            cell.scaleY = 0.3f
             animateLayered(cell) {
-                scaleX(0.3f).scaleY(0.3f)
+                scaleX(1f).scaleY(1f)
                 setStartDelay(i * 45L)
                 setDuration(200)
                 setInterpolator(revealInterp)
