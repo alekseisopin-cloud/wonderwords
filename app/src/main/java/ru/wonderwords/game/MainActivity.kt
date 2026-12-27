@@ -10,9 +10,12 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.media.AudioAttributes
 import android.media.SoundPool
 import android.os.Bundle
@@ -178,15 +181,12 @@ class MainActivity : Activity() {
     private val found = HashSet<String>()
     private val wordBuilder = StringBuilder(16)
 
-    private var cellEmptyBg: GradientDrawable? = null
-    private var cellFoundBg: GradientDrawable? = null
-    private var tileBg: GradientDrawable? = null
-    private var buttonBg: GradientDrawable? = null
+    private var cellEmptyBg: LayerDrawable? = null
+    private var cellFoundBg: LayerDrawable? = null
+    private var tileBg: LayerDrawable? = null
     private var cardDoneBg: GradientDrawable? = null
     private var cardLockedBg: GradientDrawable? = null
     private var cardOpenBg: GradientDrawable? = null
-    private var decorBigBg: GradientDrawable? = null
-    private var decorSmallBg: GradientDrawable? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -244,7 +244,7 @@ class MainActivity : Activity() {
         topC = t.top
         bottomC = t.bottom
         cellText = t.cellText
-        cellEmptyBg = null; cellFoundBg = null; tileBg = null; buttonBg = null
+        cellEmptyBg = null; cellFoundBg = null; tileBg = null
         cardDoneBg = null; cardLockedBg = null; cardOpenBg = null
         window.statusBarColor = topC
     }
@@ -441,11 +441,25 @@ class MainActivity : Activity() {
         GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(topC, bottomC)
     )
 
-    // вертикальный градиент со скруглением — основа «объёмных» кнопок и плиток
+    // вертикальный градиент со скруглением
     private fun gradientRound(top: Int, bottom: Int, radius: Int): GradientDrawable {
         val d = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, bottom))
         d.cornerRadius = dp(radius).toFloat()
         return d
+    }
+
+    // стеклянная поверхность: тело с градиентом + полупрозрачный блик сверху
+    // даёт эффект стекла, «как в новых играх», без картинок
+    private fun glassBg(top: Int, bottom: Int, radius: Int,
+                        stroke: Int = 0, strokeColor: Int = 0): LayerDrawable {
+        val body = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, bottom))
+        body.cornerRadius = dp(radius).toFloat()
+        if (stroke > 0) body.setStroke(stroke, strokeColor)
+        val gloss = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x4DFFFFFF, 0x00FFFFFF)
+        )
+        gloss.cornerRadius = dp(radius).toFloat()
+        return LayerDrawable(arrayOf(body, gloss))
     }
 
     private fun rounded(color: Int, stroke: Int, strokeColor: Int, radius: Int): GradientDrawable {
@@ -454,13 +468,6 @@ class MainActivity : Activity() {
         d.cornerRadius = dp(radius).toFloat()
         d.setColor(color)
         if (stroke > 0) d.setStroke(stroke, strokeColor)
-        return d
-    }
-
-    private fun oval(color: Int): GradientDrawable {
-        val d = GradientDrawable()
-        d.shape = GradientDrawable.OVAL
-        d.setColor(color)
         return d
     }
 
@@ -543,22 +550,9 @@ class MainActivity : Activity() {
 
     private fun starsOf(i: Int): Int = starsCache.getOrPut(i) { prefs.getInt("s_$i", 0) }
 
+    // живой фон: светящиеся орбы плывут вверх, звёзды мерцают — глубина за интерфейсом
     private fun addDecor(root: FrameLayout) {
-        if (decorBigBg == null) {
-            decorBigBg = oval(0x12FFFFFF)
-            decorSmallBg = oval(0x0EFFFFFF)
-        }
-        val big = View(this)
-        big.background = decorBigBg
-        val bp = FrameLayout.LayoutParams(dp(320), dp(320), Gravity.TOP or Gravity.END)
-        bp.setMargins(0, dp(40), -dp(120), 0)
-        root.addView(big, bp)
-
-        val small = View(this)
-        small.background = decorSmallBg
-        val sp = FrameLayout.LayoutParams(dp(220), dp(220), Gravity.BOTTOM or Gravity.START)
-        sp.setMargins(-dp(90), 0, 0, -dp(70))
-        root.addView(small, sp)
+        root.addView(DepthScene(), FrameLayout.LayoutParams(match, match))
     }
 
     private fun removeConfetti() {
@@ -759,7 +753,7 @@ class MainActivity : Activity() {
 
     private fun smallButton(text: String, onClick: () -> Unit): TextView {
         val b = label(text, 12f, white)
-        b.background = rounded(0x33FFFFFF, dp(2), 0x59FFFFFF, 20)
+        b.background = glassBg(0x3DFFFFFF, 0x1FFFFFFF, 20, dp(1), 0x66FFFFFF)
         b.setPadding(dp(12), dp(8), dp(12), dp(8))
         b.setOnClickListener { pop(b); play(sTap); onClick() }
         return b
@@ -781,11 +775,12 @@ class MainActivity : Activity() {
         column.gravity = Gravity.CENTER
         root.addView(column, FrameLayout.LayoutParams(match, match))
 
-        // логотип: белая плитка с первой буквой названия — как иконка на рабочем столе
+        // логотип: белая плитка с первой буквой названия — как иконка на рабочем столе;
+        // влетает с объёмным поворотом вокруг вертикальной оси
         val logo = label("С", 46f, topC, bold = true)
-        logo.background = gradientRound(white, c("#DDE3F0"), 34)
-        logo.elevation = dp(8).toFloat()
-        logo.setShadowLayer(dp(2).toFloat(), 0f, dp(3).toFloat(), 0x33000000)
+        logo.background = glassBg(white, c("#DDE3F0"), 34)
+        logo.elevation = dp(14).toFloat()
+        logo.rotationY = -32f
         column.addView(logo, LinearLayout.LayoutParams(dp(112), dp(112)).also {
             it.gravity = Gravity.CENTER
         })
@@ -801,20 +796,20 @@ class MainActivity : Activity() {
             it.bottomMargin = dp(28)
         })
 
-        logo.alpha = 0f; logo.scaleX = 0.3f; logo.scaleY = 0.3f
+        logo.alpha = 0f; logo.scaleX = 0.4f; logo.scaleY = 0.4f
         animateLayered(logo) {
-            alpha(1f).scaleX(1f).scaleY(1f)
-                .setDuration(420).setInterpolator(starInterp)
+            alpha(1f).scaleX(1f).scaleY(1f).rotationY(0f)
+                .setDuration(520).setInterpolator(starInterp)
         }
-        appear(title, 350)
-        appear(sub, 500)
-        appear(author, 650)
+        appear(title, 380)
+        appear(sub, 520)
+        appear(author, 660)
 
         // мягкая пульсация логотипа, пока экран не сменился
         splashPulse = ValueAnimator.ofFloat(1f, 1.06f, 1f).apply {
             duration = 1400
             repeatCount = ValueAnimator.INFINITE
-            startDelay = 600
+            startDelay = 700
             addUpdateListener { a ->
                 val s = a.animatedValue as Float
                 logo.scaleX = s; logo.scaleY = s
@@ -864,7 +859,7 @@ class MainActivity : Activity() {
         val shopLeft = LinearLayout(this)
         shopLeft.gravity = Gravity.CENTER
         val shopBtn = label("🎨", 20f)
-        shopBtn.background = rounded(0x33FFFFFF, dp(2), 0x59FFFFFF, 20)
+        shopBtn.background = glassBg(0x3DFFFFFF, 0x1FFFFFFF, 20, dp(1), 0x66FFFFFF)
         shopBtn.setPadding(dp(12), dp(6), dp(12), dp(6))
         shopBtn.setOnClickListener { pop(shopBtn); play(sTap); showShop() }
         shopLeft.addView(shopBtn)
@@ -878,7 +873,7 @@ class MainActivity : Activity() {
         shopWrap.addView(coinLine, FrameLayout.LayoutParams(match, wrap))
 
         val soundB = label(if (soundOn) "🔊" else "🔇", 20f)
-        soundB.background = rounded(0x33FFFFFF, dp(2), 0x59FFFFFF, 20)
+        soundB.background = glassBg(0x3DFFFFFF, 0x1FFFFFFF, 20, dp(1), 0x66FFFFFF)
         soundB.setPadding(dp(12), dp(6), dp(12), dp(6))
         soundB.setOnClickListener {
             pop(soundB)
@@ -918,7 +913,7 @@ class MainActivity : Activity() {
             val next = if (isDone(last)) last + 1 else last
             if (next < Levels.TOTAL && unlocked(next)) {
                 val cont = label("Продолжить — уровень ${next + 1}", 15f, white, bold = true)
-                cont.background = rounded(0x33FFFFFF, dp(2), mint, 20)
+                cont.background = glassBg(0x3DFFFFFF, 0x1FFFFFFF, 20, dp(2), mint)
                 cont.setPadding(dp(18), dp(10), dp(18), dp(10))
                 cont.setOnClickListener { pop(cont); play(sTap); showGame(next) }
                 column.addView(cont, LinearLayout.LayoutParams(
@@ -937,7 +932,7 @@ class MainActivity : Activity() {
             if (best > 0) "⚡ На время • рекорд: $best" else "⚡ На время",
             15f, white, bold = true
         )
-        blitzBtn.background = rounded(0x33FFFFFF, dp(2), yellow, 20)
+        blitzBtn.background = glassBg(0x3DFFFFFF, 0x1FFFFFFF, 20, dp(2), yellow)
         blitzBtn.setPadding(dp(18), dp(10), dp(18), dp(10))
         blitzBtn.setOnClickListener { pop(blitzBtn); play(sTap); showBlitz() }
         column.addView(blitzBtn, LinearLayout.LayoutParams(
@@ -951,7 +946,7 @@ class MainActivity : Activity() {
         // челлендж дня: пока не выполнен — показываем кнопку
         if (!challengeDoneToday()) {
             val chalBtn = label("🎯 Челлендж дня", 15f, white, bold = true)
-            chalBtn.background = rounded(0x33FFFFFF, dp(2), pink, 20)
+            chalBtn.background = glassBg(0x3DFFFFFF, 0x1FFFFFFF, 20, dp(2), pink)
             chalBtn.setPadding(dp(18), dp(10), dp(18), dp(10))
             chalBtn.setOnClickListener { pop(chalBtn); play(sTap); showGame(challengeIndex(), daily = true) }
             column.addView(chalBtn, LinearLayout.LayoutParams(
@@ -1024,7 +1019,7 @@ class MainActivity : Activity() {
         val box = dialogShell("О приложении")
 
         val info = TextView(this)
-        info.text = "Игра-кроссворд для Android\n\nАвтор и разработчик: Sopin\nВерсия 1.4\n\n© 2026 Sopin. Все права защищены."
+        info.text = "Игра-кроссворд для Android\n\nАвтор и разработчик: Sopin\nВерсия 1.5\n\n© 2026 Sopin. Все права защищены."
         info.textSize = 15f
         info.setTextColor(0x8A000000.toInt())
         box.addView(info, LinearLayout.LayoutParams(match, wrap).also { it.topMargin = dp(14) })
@@ -1160,7 +1155,7 @@ class MainActivity : Activity() {
         top.orientation = LinearLayout.HORIZONTAL
         top.gravity = Gravity.CENTER_VERTICAL
         val back = label("←", 22f, white, bold = true)
-        back.background = rounded(0x33FFFFFF, dp(2), 0x59FFFFFF, 20)
+        back.background = glassBg(0x3DFFFFFF, 0x1FFFFFFF, 20, dp(1), 0x66FFFFFF)
         back.setPadding(dp(14), dp(6), dp(14), dp(6))
         back.setOnClickListener { pop(back); play(sTap); showMenu() }
         top.addView(back)
@@ -1190,12 +1185,12 @@ class MainActivity : Activity() {
 
             // превью кэшируется в самой теме — создаётся один раз
             if (t.preview == null) {
-                val pd = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(t.top, t.bottom))
-                pd.cornerRadius = dp(12).toFloat()
+                val pd = glassBg(t.top, t.bottom, 12)
                 t.preview = pd
             }
             val preview = View(this)
             preview.background = t.preview
+            preview.elevation = dp(4).toFloat()
             row.addView(preview, LinearLayout.LayoutParams(dp(64), dp(48)))
 
             val texts = LinearLayout(this)
@@ -1305,11 +1300,10 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         if (cellEmptyBg == null) {
-            cellEmptyBg = rounded(0x24FFFFFF, dp(2), 0x59FFFFFF, 10)
-            cellFoundBg = rounded(white, dp(2), white, 10)
-            // плитка с градиентом сверху вниз — свет сверху, тень снизу: эффект выпуклости
-            tileBg = gradientRound(white, c("#DDE3F0"), 36)
-            buttonBg = gradientRound(white, c("#DDE3F0"), 30)
+            cellEmptyBg = glassBg(0x2EFFFFFF, 0x18FFFFFF, 10)
+            cellFoundBg = glassBg(white, c("#E7ECF6"), 10)
+            // стеклянная плитка: свет сверху, насыщенный низ — эффект объёма
+            tileBg = glassBg(white, c("#DDE3F0"), 36)
         }
 
         val root = FrameLayout(this)
@@ -1335,7 +1329,7 @@ class MainActivity : Activity() {
         if (blitzMode) {
             // вместо подсказки — таймер
             timeView = label("⏱ $BLITZ_SECONDS", 20f, yellow, bold = true)
-            timeView?.background = rounded(0x33FFFFFF, dp(2), 0x59FFFFFF, 20)
+            timeView?.background = glassBg(0x3DFFFFFF, 0x1FFFFFFF, 20, dp(2), yellow)
             timeView?.setPadding(dp(14), dp(6), dp(14), dp(6))
             top.addView(timeView)
         } else {
@@ -1369,6 +1363,7 @@ class MainActivity : Activity() {
 
         currentView = label("", 30f, bold = true)
         currentView.minHeight = dp(50)
+        currentView.setShadowLayer(dp(3).toFloat(), 0f, dp(4).toFloat(), 0x4D000000)
         column.addView(currentView)
 
         val controls = LinearLayout(this)
@@ -1423,14 +1418,16 @@ class MainActivity : Activity() {
             t.setShadowLayer(dp(2).toFloat(), 0f, dp(3).toFloat(), 0x33000000)
             t.tag = ch.toString()
             t.background = tileBg
-            t.elevation = dp(6).toFloat()
+            t.elevation = dp(8).toFloat()
+            // плитки влетают с лёгким наклоном в 3D — объёмный вход
+            t.rotationX = -22f
             val captured = i
             t.setOnClickListener { onTile(captured) }
             wheel.addView(t, FrameLayout.LayoutParams(tileSize, tileSize, Gravity.CENTER))
             tiles.add(t)
             t.scaleX = 0f; t.scaleY = 0f
             animateLayered(t) {
-                scaleX(1f).scaleY(1f)
+                scaleX(1f).scaleY(1f).rotationX(0f)
                     .setStartDelay(150L + i * 45L).setDuration(360)
                     .setInterpolator(tilePopInterp)
             }
@@ -1456,9 +1453,9 @@ class MainActivity : Activity() {
 
     private fun circleButton(text: String, onClick: () -> Unit): TextView {
         val t = label(text, 22f, topC, bold = true)
-        t.background = gradientRound(white, c("#DDE3F0"), 20)
+        t.background = glassBg(white, c("#DDE3F0"), 20)
         t.setPadding(dp(18), dp(10), dp(18), dp(10))
-        t.elevation = dp(4).toFloat()
+        t.elevation = dp(6).toFloat()
         t.setOnClickListener { pop(t); onClick() }
         return t
     }
@@ -1468,11 +1465,11 @@ class MainActivity : Activity() {
         b.type = type
         val isCheck = type == IconType.CHECK
         b.iconColor = if (isCheck) white else topC
-        // градиент + тень системы: светлая сверху, тёмная снизу — выпуклая «крышка»
-        b.background = if (isCheck) gradientRound(mint, mintDark, 30)
-        else gradientRound(white, c("#DDE3F0"), 30)
+        // стеклянная поверхность + неоновая обводка; у «Подтвердить» — мятное свечение
+        b.background = if (isCheck) glassBg(mint, mintDark, 30, dp(2), 0x80FFFFFF)
+        else glassBg(white, c("#DDE3F0"), 30, dp(1), 0x66FFFFFF)
         b.contentDescription = desc
-        b.elevation = dp(6).toFloat()
+        b.elevation = dp(8).toFloat()
         b.setOnClickListener { pop(b); onClick() }
         return b
     }
@@ -1690,13 +1687,15 @@ class MainActivity : Activity() {
             cell.text = w.text[i].toString()
             cell.background = cellFoundBg
             cell.setTextColor(cellText)
-            // клетка стартует маленькой и вырастает до полного размера
+            cell.elevation = dp(3).toFloat()
+            // клетка стартует маленькой и с наклоном — объёмное разворачивание
             cell.scaleX = 0.3f
             cell.scaleY = 0.3f
+            cell.rotationX = -20f
             animateLayered(cell) {
-                scaleX(1f).scaleY(1f)
+                scaleX(1f).scaleY(1f).rotationX(0f)
                 setStartDelay(i * 45L)
-                setDuration(200)
+                setDuration(220)
                 setInterpolator(revealInterp)
             }
         }
@@ -1714,6 +1713,7 @@ class MainActivity : Activity() {
             cell.text = w.text[i].toString()
             cell.background = cellFoundBg
             cell.setTextColor(cellText)
+            cell.elevation = dp(3).toFloat()
         }
     }
 
@@ -1823,9 +1823,10 @@ class MainActivity : Activity() {
             starsRow.addView(star, sp)
             star.alpha = 0f
             star.scaleX = 0.2f; star.scaleY = 0.2f
+            star.rotationY = -40f
             animateLayered(star) {
-                alpha(1f).scaleX(1f).scaleY(1f)
-                    .setStartDelay(200L + i * 180L).setDuration(340)
+                alpha(1f).scaleX(1f).scaleY(1f).rotationY(0f)
+                    .setStartDelay(200L + i * 180L).setDuration(380)
                     .setInterpolator(starInterp)
             }
         }
@@ -1880,6 +1881,84 @@ class MainActivity : Activity() {
         rewardDialog = dialog
         dialog.window?.decorView?.alpha = 0f
         dialog.window?.decorView?.animate()?.alpha(1f)?.setDuration(250)?.start()
+    }
+
+    // ---------- живой фон: орбы и звёзды ----------
+
+    private class Orb {
+        var x = 0f; var y = 0f; var r = 0f
+        var vx = 0f; var vy = 0f
+        var alpha = 0
+    }
+
+    private class StarDot {
+        var x = 0f; var y = 0f; var r = 0f; var phase = 0f
+    }
+
+    // фоновая сцена: объёмное пространство со светящимися сферами и мерцающими звёздами;
+    // сферам задан радиальный градиент вокруг центра — имитация объёмных объектов
+    private inner class DepthScene : View(this@MainActivity) {
+        private val orbs = ArrayList<Orb>(8)
+        private val dots = ArrayList<StarDot>(24)
+        private var inited = false
+        private val orbPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val shaders = HashMap<Int, RadialGradient>()
+
+        private fun shaderFor(r: Int): RadialGradient =
+            shaders.getOrPut(r) {
+                RadialGradient(0f, 0f, r.toFloat(),
+                    intArrayOf(0x59FFFFFF, 0x00FFFFFF), null, Shader.TileMode.CLAMP)
+            }
+
+        override fun onDraw(canvas: Canvas) {
+            if (!inited) {
+                inited = true
+                val rnd = java.util.Random(2026L)
+                for (i in 0 until 8) {
+                    val o = Orb()
+                    o.r = dp(40 + rnd.nextInt(70)).toFloat()
+                    o.x = rnd.nextFloat() * width
+                    o.y = rnd.nextFloat() * height
+                    o.vx = (rnd.nextFloat() - 0.5f) * dp(6)
+                    o.vy = -dp(3) - rnd.nextFloat() * dp(7)
+                    o.alpha = 44 + rnd.nextInt(48)
+                    orbs.add(o)
+                }
+                for (i in 0 until 24) {
+                    val s = StarDot()
+                    s.x = rnd.nextFloat() * width
+                    s.y = rnd.nextFloat() * height
+                    s.r = dp(1 + rnd.nextInt(2)).toFloat()
+                    s.phase = rnd.nextFloat() * 6.28f
+                    dots.add(s)
+                }
+            }
+            val t = System.nanoTime() / 1_000_000_000f
+            for (o in orbs) {
+                o.x += o.vx * 0.016f
+                o.y += o.vy * 0.016f
+                if (o.y < -o.r) {
+                    o.y = height + o.r
+                    o.x = Math.random().toFloat() * width
+                }
+                if (o.x < -o.r) o.x = width + o.r
+                if (o.x > width + o.r) o.x = -o.r
+                orbPaint.shader = shaderFor(o.r.toInt())
+                orbPaint.alpha = o.alpha
+                canvas.save()
+                canvas.translate(o.x, o.y)
+                canvas.drawCircle(0f, 0f, o.r, orbPaint)
+                canvas.restore()
+            }
+            for (s in dots) {
+                val tw = 0.30f + 0.35f * sin(t * 2f + s.phase)
+                dotPaint.color = Color.WHITE
+                dotPaint.alpha = (tw * 255).toInt()
+                canvas.drawCircle(s.x, s.y, s.r, dotPaint)
+            }
+            postInvalidateOnAnimation()
+        }
     }
 
     // ---------- конфетти ----------
