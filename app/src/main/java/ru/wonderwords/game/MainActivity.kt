@@ -82,7 +82,7 @@ class MainActivity : Activity() {
     // коды запросов к системному выбору файла
     private val REQ_EXPORT = 41
     private val REQ_IMPORT = 42
-    private const val SAVE_MAGIC = "wonderwords_save_v1"
+    private val SAVE_MAGIC = "wonderwords_save_v1"
 
     private val density: Float by lazy { resources.displayMetrics.density }
 
