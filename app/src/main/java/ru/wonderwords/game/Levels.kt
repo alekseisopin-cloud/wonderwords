@@ -225,7 +225,7 @@ object Levels {
         val rnd = Random(index.toLong())
         val base = baseList[index % baseList.size]
         val subs = bases[base]!!
-        repeat(80) {
+        for (attempt in 0 until 80) {
             val layout = assemble(rnd, base, subs, 4 + rnd.nextInt(3)) ?: continue
             if (crossingsOf(layout.cells) < 2) continue
             val b = boundsOf(layout.cells)
@@ -238,7 +238,7 @@ object Levels {
 
     private fun fallbackFor(index: Int): Level {
         val rnd = Random(index.toLong() + 777)
-        repeat(20) {
+        for (attempt in 0 until 20) {
             val layout = assemble(rnd, FALLBACK_BASE, FALLBACK_SUBS, 3 + rnd.nextInt(2)) ?: continue
             if (crossingsOf(layout.cells) < 1) continue
             val b = boundsOf(layout.cells)
