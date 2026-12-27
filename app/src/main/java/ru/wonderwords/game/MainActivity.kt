@@ -52,7 +52,8 @@ class MainActivity : Activity() {
         val name: String, val price: Int, val top: Int, val bottom: Int,
         val cellText: Int, val special: Boolean = false
     ) {
-        var preview: GradientDrawable? = null
+        // превью — стеклянный слой, поэтому тип LayerDrawable
+        var preview: LayerDrawable? = null
     }
 
     private val themes = listOf(
@@ -449,7 +450,6 @@ class MainActivity : Activity() {
     }
 
     // стеклянная поверхность: тело с градиентом + полупрозрачный блик сверху
-    // даёт эффект стекла, «как в новых играх», без картинок
     private fun glassBg(top: Int, bottom: Int, radius: Int,
                         stroke: Int = 0, strokeColor: Int = 0): LayerDrawable {
         val body = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, bottom))
@@ -468,6 +468,13 @@ class MainActivity : Activity() {
         d.cornerRadius = dp(radius).toFloat()
         d.setColor(color)
         if (stroke > 0) d.setStroke(stroke, strokeColor)
+        return d
+    }
+
+    private fun oval(color: Int): GradientDrawable {
+        val d = GradientDrawable()
+        d.shape = GradientDrawable.OVAL
+        d.setColor(color)
         return d
     }
 
@@ -1185,8 +1192,7 @@ class MainActivity : Activity() {
 
             // превью кэшируется в самой теме — создаётся один раз
             if (t.preview == null) {
-                val pd = glassBg(t.top, t.bottom, 12)
-                t.preview = pd
+                t.preview = glassBg(t.top, t.bottom, 12)
             }
             val preview = View(this)
             preview.background = t.preview
@@ -1466,7 +1472,7 @@ class MainActivity : Activity() {
         val isCheck = type == IconType.CHECK
         b.iconColor = if (isCheck) white else topC
         // стеклянная поверхность + неоновая обводка; у «Подтвердить» — мятное свечение
-        b.background = if (isCheck) glassBg(mint, mintDark, 30, dp(2), 0x80FFFFFF)
+        b.background = if (isCheck) glassBg(mint, mintDark, 30, dp(2), 0x80FFFFFF.toInt())
         else glassBg(white, c("#DDE3F0"), 30, dp(1), 0x66FFFFFF)
         b.contentDescription = desc
         b.elevation = dp(8).toFloat()
@@ -1901,6 +1907,7 @@ class MainActivity : Activity() {
         private val orbs = ArrayList<Orb>(8)
         private val dots = ArrayList<StarDot>(24)
         private var inited = false
+        private var tick = 0
         private val orbPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val shaders = HashMap<Int, RadialGradient>()
@@ -1912,6 +1919,13 @@ class MainActivity : Activity() {
             }
 
         override fun onDraw(canvas: Canvas) {
+            // ~30 кадров в секунду: пропускаем каждый второй кадр —
+            // картинка не меняется на глаз, а нагрузка и расход заряда вдвое меньше
+            tick++
+            if (tick % 2 == 1) {
+                postInvalidateOnAnimation()
+                return
+            }
             if (!inited) {
                 inited = true
                 val rnd = java.util.Random(2026L)
@@ -1935,9 +1949,10 @@ class MainActivity : Activity() {
                 }
             }
             val t = System.nanoTime() / 1_000_000_000f
+            // шаг под 30 кадров в секунду: скорость движения не меняется
             for (o in orbs) {
-                o.x += o.vx * 0.016f
-                o.y += o.vy * 0.016f
+                o.x += o.vx * 0.033f
+                o.y += o.vy * 0.033f
                 if (o.y < -o.r) {
                     o.y = height + o.r
                     o.x = Math.random().toFloat() * width
