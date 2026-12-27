@@ -8,6 +8,7 @@ import android.content.SharedPreferences
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
@@ -39,6 +40,7 @@ import kotlin.math.sin
 class MainActivity : Activity() {
 
     private enum class Screen { MENU, SHOP, GAME }
+    private enum class IconType { SHUFFLE, BACKSPACE, CHECK }
 
     private class ThemeDef(val name: String, val price: Int, val top: Int, val bottom: Int, val cellText: Int) {
         var preview: GradientDrawable? = null
@@ -757,7 +759,7 @@ class MainActivity : Activity() {
             cellEmptyBg = rounded(0x24FFFFFF, dp(2), 0x59FFFFFF, 10)
             cellFoundBg = rounded(white, dp(2), white, 10)
             tileBg = rounded(white, 0, 0, 27)
-            buttonBg = rounded(0x30FFFFFF, dp(2), white, 30)
+            buttonBg = rounded(white, 0, 0, 30)
         }
 
         val root = FrameLayout(this)
@@ -780,7 +782,7 @@ class MainActivity : Activity() {
         column.addView(top)
         appear(top, 0)
 
-        progressView = label("Найдено 0 из ${level.words.size}", 14f, 0xB3FFFFFF.toInt())
+        progressView = label("Найдено 0 из ${level.words.size}", 16f, 0xCCFFFFFF.toInt())
         column.addView(progressView, LinearLayout.LayoutParams(match, wrap).also { it.topMargin = dp(6) })
 
         var maxRow = 0; var maxCol = 0
@@ -800,23 +802,26 @@ class MainActivity : Activity() {
         gridWrap.addView(grid, FrameLayout.LayoutParams(wrap, wrap, Gravity.CENTER))
         column.addView(gridWrap, LinearLayout.LayoutParams(match, 0, 1f))
 
-        currentView = label("", 26f, bold = true)
-        currentView.minHeight = dp(44)
+        currentView = label("", 30f, bold = true)
+        currentView.minHeight = dp(50)
         column.addView(currentView)
 
         val controls = LinearLayout(this)
         controls.orientation = LinearLayout.HORIZONTAL
         controls.gravity = Gravity.CENTER
-        controls.addView(circleButton("🔄") { shuffleLetters() })
-        controls.addView(circleButton("⌫") { deleteLast() })
-        controls.addView(circleButton("✓") { submit() })
+        controls.addView(controlButton(IconType.SHUFFLE, "Перемешать буквы") { shuffleLetters() },
+            rowParams())
+        controls.addView(controlButton(IconType.BACKSPACE, "Удалить букву") { deleteLast() },
+            rowParams())
+        controls.addView(controlButton(IconType.CHECK, "Подтвердить") { submit() },
+            rowParams())
         column.addView(controls)
 
         wheel = FrameLayout(this)
         column.addView(wheel, LinearLayout.LayoutParams(match, dp(240)))
 
         val screenW = resources.displayMetrics.widthPixels - dp(28)
-        val cellSize = min(dp(44), screenW / (maxCol + 1))
+        val cellSize = min(dp(48), screenW / (maxCol + 1))
         val margin = dp(3)
         for (w in level.words) {
             for (i in w.text.indices) {
@@ -825,6 +830,8 @@ class MainActivity : Activity() {
                 val key = cellKey(r, c)
                 if (cells.containsKey(key)) continue
                 val tv = label("", 18f, white, bold = true)
+                // буква масштабируется под клетку: ~52% её стороны
+                tv.textSize = cellSize / density * 0.52f
                 tv.background = cellEmptyBg
                 val p = GridLayout.LayoutParams(GridLayout.spec(r), GridLayout.spec(c))
                 p.width = cellSize
@@ -836,9 +843,9 @@ class MainActivity : Activity() {
             }
         }
 
-        val tileSize = dp(54)
+        val tileSize = dp(60)
         for ((i, ch) in level.letters.withIndex()) {
-            val t = label(ch.toString(), 24f, cellText, bold = true)
+            val t = label(ch.toString(), 26f, cellText, bold = true)
             t.tag = ch.toString()
             t.background = tileBg
             val captured = i
@@ -862,12 +869,98 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
+    private fun rowParams(): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(dp(60), dp(60)).also { it.setMargins(dp(9), 0, dp(9), 0) }
+
     private fun circleButton(text: String, onClick: () -> Unit): TextView {
-        val t = label(text, 22f, white, bold = true)
+        val t = label(text, 22f, topC, bold = true)
         t.background = buttonBg
-        t.setPadding(dp(16), dp(8), dp(16), dp(8))
+        t.setPadding(dp(18), dp(10), dp(18), dp(10))
+        t.elevation = dp(3).toFloat()
         t.setOnClickListener { pop(t); onClick() }
         return t
+    }
+
+    private fun controlButton(type: IconType, desc: String, onClick: () -> Unit): View {
+        val b = IconButton(this)
+        b.type = type
+        b.iconColor = if (type == IconType.CHECK) white else topC
+        b.background = if (type == IconType.CHECK) oval(mint) else oval(white)
+        b.contentDescription = desc
+        b.elevation = dp(4).toFloat()
+        b.setOnClickListener { pop(b); onClick() }
+        return b
+    }
+
+    // Нарисованные кодом иконки: чёткие на любом разрешении, не зависят от шрифтов.
+    private inner class IconButton(context: Context) : View(context) {
+        var type = IconType.CHECK
+        var iconColor = Color.WHITE
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val path = Path()
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val m = min(w, h)
+            p.color = iconColor
+            p.strokeWidth = m * 0.055f
+            p.strokeCap = Paint.Cap.ROUND
+            p.strokeJoin = Paint.Join.ROUND
+            path.reset()
+            when (type) {
+                IconType.CHECK -> {
+                    p.style = Paint.Style.STROKE
+                    path.moveTo(w * 0.24f, h * 0.54f)
+                    path.lineTo(w * 0.42f, h * 0.72f)
+                    path.lineTo(w * 0.78f, h * 0.30f)
+                    canvas.drawPath(path, p)
+                }
+                IconType.BACKSPACE -> {
+                    p.style = Paint.Style.STROKE
+                    path.moveTo(w * 0.42f, h * 0.26f)
+                    path.lineTo(w * 0.84f, h * 0.26f)
+                    path.lineTo(w * 0.84f, h * 0.74f)
+                    path.lineTo(w * 0.42f, h * 0.74f)
+                    path.close()
+                    path.moveTo(w * 0.42f, h * 0.26f)
+                    path.lineTo(w * 0.16f, h * 0.50f)
+                    path.lineTo(w * 0.42f, h * 0.74f)
+                    canvas.drawPath(path, p)
+                    path.reset()
+                    path.moveTo(w * 0.56f, h * 0.40f)
+                    path.lineTo(w * 0.70f, h * 0.60f)
+                    path.moveTo(w * 0.70f, h * 0.40f)
+                    path.lineTo(w * 0.56f, h * 0.60f)
+                    canvas.drawPath(path, p)
+                }
+                IconType.SHUFFLE -> {
+                    p.style = Paint.Style.STROKE
+                    path.moveTo(w * 0.14f, h * 0.32f)
+                    path.quadTo(w * 0.50f, h * 0.18f, w * 0.78f, h * 0.62f)
+                    canvas.drawPath(path, p)
+                    path.reset()
+                    path.moveTo(w * 0.14f, h * 0.68f)
+                    path.quadTo(w * 0.50f, h * 0.82f, w * 0.78f, h * 0.38f)
+                    canvas.drawPath(path, p)
+                    p.style = Paint.Style.FILL
+                    arrow(canvas, w * 0.78f, h * 0.62f, 0.534f, 0.840f)
+                    arrow(canvas, w * 0.78f, h * 0.38f, 0.534f, -0.840f)
+                }
+            }
+        }
+
+        private fun arrow(canvas: Canvas, ex: Float, ey: Float, dx: Float, dy: Float) {
+            val m = min(width, height).toFloat()
+            val len = m * 0.16f
+            val px = -dy; val py = dx
+            path.reset()
+            path.moveTo(ex + dx * len, ey + dy * len)
+            path.lineTo(ex + px * len * 0.42f, ey + py * len * 0.42f)
+            path.lineTo(ex - px * len * 0.42f, ey - py * len * 0.42f)
+            path.close()
+            canvas.drawPath(path, p)
+        }
     }
 
     private fun layoutTiles() {
@@ -979,7 +1072,7 @@ class MainActivity : Activity() {
             cell.background = cellFoundBg
             cell.setTextColor(cellText)
             animateLayered(cell) {
-                scaleX(0.25f).scaleY(0.25f)
+                scaleX(0.3f).scaleY(0.3f)
                 setStartDelay(i * 45L)
                 setDuration(200)
                 setInterpolator(revealInterp)
