@@ -44,7 +44,10 @@ class MainActivity : Activity() {
     private enum class Screen { MENU, SHOP, GAME, BLITZ }
     private enum class IconType { SHUFFLE, BACKSPACE, CHECK }
 
-    private class ThemeDef(val name: String, val price: Int, val top: Int, val bottom: Int, val cellText: Int) {
+    private class ThemeDef(
+        val name: String, val price: Int, val top: Int, val bottom: Int,
+        val cellText: Int, val special: Boolean = false
+    ) {
         var preview: GradientDrawable? = null
     }
 
@@ -54,7 +57,9 @@ class MainActivity : Activity() {
         ThemeDef("Лес", 150, c("#064E3B"), c("#10B981"), c("#064E3B")),
         ThemeDef("Закат", 250, c("#7F1D1D"), c("#F97316"), c("#7C2D12")),
         ThemeDef("Космос", 350, c("#0B1120"), c("#6D28D9"), c("#1E1B4B")),
-        ThemeDef("Сакура", 400, c("#831843"), c("#F472B6"), c("#500724"))
+        ThemeDef("Сакура", 400, c("#831843"), c("#F472B6"), c("#500724")),
+        // золотая тема — не покупается, а выдаётся за 20 пройденных уровней
+        ThemeDef("Золото", 0, c("#78350F"), c("#F59E0B"), c("#451A03"), special = true)
     )
 
     private fun c(hex: String) = Color.parseColor(hex)
@@ -71,8 +76,16 @@ class MainActivity : Activity() {
 
     private val HINT_COST = 25
     private val BLITZ_SECONDS = 60
+    private val GOLD_GOAL = 20
 
     private val density: Float by lazy { resources.displayMetrics.density }
+
+    // на больших экранах (планшетах) слегка увеличиваем все размеры
+    private val uiScale: Float by lazy {
+        val dm = resources.displayMetrics
+        if (min(dm.widthPixels, dm.heightPixels) >= 1000) 1.15f else 1f
+    }
+
     private val overshoot = OvershootInterpolator()
     private val appearInterp = OvershootInterpolator(1.3f)
     private val tileInterp = OvershootInterpolator(1.2f)
@@ -128,6 +141,24 @@ class MainActivity : Activity() {
     private var blitzScore = 0
     private var blitzTime: CountDownTimer? = null
     private var timeView: TextView? = null
+
+    // ---------- челлендж дня ----------
+    private var dailyChallenge = false
+
+    // ---------- достижения ----------
+
+    private class Achv(val id: String, val name: String, val desc: String, val check: () -> Boolean)
+
+    private val achievements = listOf(
+        Achv("first", "Первый шаг", "Пройдите свой первый уровень") { doneCache.isNotEmpty() },
+        Achv("ten", "Десятка", "Пройдите 10 уровней") { doneCache.size >= 10 },
+        Achv("fifty", "Полтинник", "Пройдите 50 уровней") { doneCache.size >= 50 },
+        Achv("stars30", "Звёздный дождь", "Соберите 30 звёзд") { totalStarsAll() >= 30 },
+        Achv("words100", "Словарь", "Отгадайте 100 слов") { prefs.getInt("wordsTotal", 0) >= 100 },
+        Achv("blitz30", "Скорострел", "Наберите 30 очков в блице") { prefs.getInt("blitzBest", 0) >= 30 },
+        Achv("streak7", "Неделя силы", "Заходите 7 дней подряд") { prefs.getInt("streak", 0) >= 7 },
+        Achv("rich", "Богач", "Накопите 1000 монет") { coins >= 1000 }
+    )
 
     private val cells = HashMap<Int, TextView>()
     private val tiles = ArrayList<TextView>()
@@ -231,12 +262,43 @@ class MainActivity : Activity() {
         }
     }
 
+    // ---------- даты и счётчики ----------
+
+    private fun todayStr(): String {
+        val fmt = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US)
+        return fmt.format(java.util.Date())
+    }
+
+    private fun totalStarsAll(): Int {
+        var s = 0
+        for (idx in doneCache) {
+            val i = idx.toIntOrNull() ?: continue
+            s += prefs.getInt("s_$i", 0)
+        }
+        return s
+    }
+
+    // проверяем все достижения; возвращаем название первого нового — для тоста
+    private fun checkAchievements(): String? {
+        val unlocked = (prefs.getStringSet("achv", emptySet()) ?: emptySet()).toMutableSet()
+        var newly: String? = null
+        for (a in achievements) {
+            if (a.id in unlocked) continue
+            if (a.check()) {
+                unlocked.add(a.id)
+                if (newly == null) newly = a.name
+            }
+        }
+        if (newly != null) prefs.edit().putStringSet("achv", HashSet(unlocked)).apply()
+        return newly
+    }
+
     // Ежедневный бонус: 30 монет + 10 за каждый день серии подряд, максимум 100.
     private fun dailyBonusIfNeeded(): Boolean {
-        val fmt = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US)
-        val today = fmt.format(java.util.Date())
         val cal = java.util.Calendar.getInstance()
         cal.add(java.util.Calendar.DAY_OF_YEAR, -1)
+        val fmt = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US)
+        val today = todayStr()
         val yesterday = fmt.format(cal.time)
         val last = prefs.getString("bonusDay", null) ?: ""
         if (last == today) return false
@@ -255,7 +317,7 @@ class MainActivity : Activity() {
 
     // ---------- помощники ----------
 
-    private fun dp(v: Int): Int = (v * density).toInt()
+    private fun dp(v: Int): Int = (v * density * uiScale).toInt()
 
     private fun cellKey(r: Int, c: Int): Int = r * 1000 + c
 
@@ -405,15 +467,15 @@ class MainActivity : Activity() {
 
     // ---------- сохранение прогресса уровня ----------
 
-    // вызывается после каждого найденного слова и подсказки:
-    // найденное, ошибки и подсказки переживают выход из игры
+    // вызывается после каждого найденного слова: найденное, ошибки и подсказки
+    // переживают выход из игры; заодно копим общий счётчик слов
     private fun saveProgress() {
-        if (blitz) return
         prefs.edit()
             .putInt("sav_idx", levelIndex)
             .putStringSet("sav_found", HashSet(found))
             .putInt("sav_mist", mistakes)
             .putInt("sav_hints", hintsUsed)
+            .putInt("wordsTotal", prefs.getInt("wordsTotal", 0) + 1)
             .apply()
     }
 
@@ -495,6 +557,98 @@ class MainActivity : Activity() {
         dialog.window?.decorView?.animate()?.alpha(1f)?.setDuration(250)?.start()
     }
 
+    // ---------- челлендж дня ----------
+
+    private fun challengeDoneToday(): Boolean = prefs.getString("chalDay", "") == todayStr()
+
+    // один и тот же уровень для всех в этот день — по дате
+    private fun challengeIndex(): Int {
+        val cal = java.util.Calendar.getInstance()
+        val day = cal.get(java.util.Calendar.YEAR) * 366 + cal.get(java.util.Calendar.DAY_OF_YEAR)
+        return day % Levels.TOTAL
+    }
+
+    // ---------- экраны статистики и достижений ----------
+
+    private fun dialogShell(title: String): LinearLayout {
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(26), dp(24), dp(26), dp(8))
+        val t = label(title, 22f, topC, bold = true)
+        t.gravity = Gravity.START
+        box.addView(t)
+        return box
+    }
+
+    private fun showStats() {
+        val box = dialogShell("Статистика")
+        val rows = listOf(
+            "Пройдено уровней" to doneCache.size.toString(),
+            "Собрано звёзд" to totalStarsAll().toString(),
+            "Отгадано слов" to prefs.getInt("wordsTotal", 0).toString(),
+            "Рекорд блица" to prefs.getInt("blitzBest", 0).toString(),
+            "Дней подряд" to prefs.getInt("streak", 0).toString(),
+            "Подсказок куплено" to prefs.getInt("hintsTotal", 0).toString(),
+            "Монет сейчас" to coins.toString()
+        )
+        val gray = 0x8A000000.toInt()
+        for ((name, value) in rows) {
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.HORIZONTAL
+            val nameTv = TextView(this)
+            nameTv.text = name
+            nameTv.textSize = 15f
+            nameTv.setTextColor(gray)
+            val valueTv = TextView(this)
+            valueTv.text = value
+            valueTv.textSize = 15f
+            valueTv.setTypeface(null, Typeface.BOLD)
+            valueTv.setTextColor(topC)
+            row.addView(nameTv, LinearLayout.LayoutParams(0, wrap, 1f))
+            row.addView(valueTv)
+            box.addView(row, LinearLayout.LayoutParams(match, wrap).also { it.topMargin = dp(8) })
+        }
+        AlertDialog.Builder(this)
+            .setView(box)
+            .setPositiveButton("Закрыть", null)
+            .show()
+    }
+
+    private fun showAchievements() {
+        val box = dialogShell("Достижения")
+        val unlocked = prefs.getStringSet("achv", emptySet()) ?: emptySet()
+        val gray = 0x8A000000.toInt()
+        val head = TextView(this)
+        head.text = "Открыто: ${unlocked.size} из ${achievements.size}"
+        head.textSize = 13f
+        head.setTextColor(gray)
+        box.addView(head, LinearLayout.LayoutParams(match, wrap).also { it.topMargin = dp(4) })
+
+        for (a in achievements) {
+            val got = a.id in unlocked
+            val row = TextView(this)
+            row.text = (if (got) "✅ " else "🔒 ") + a.name + "\n" + a.desc
+            row.textSize = 14f
+            row.setTextColor(if (got) topC else gray)
+            box.addView(row, LinearLayout.LayoutParams(match, wrap).also { it.topMargin = dp(10) })
+        }
+
+        val scroll = ScrollView(this)
+        scroll.addView(box)
+        AlertDialog.Builder(this)
+            .setView(scroll)
+            .setPositiveButton("Закрыть", null)
+            .show()
+    }
+
+    private fun smallButton(text: String, onClick: () -> Unit): TextView {
+        val b = label(text, 12f, white)
+        b.background = rounded(0x33FFFFFF, dp(2), 0x59FFFFFF, 20)
+        b.setPadding(dp(12), dp(8), dp(12), dp(8))
+        b.setOnClickListener { pop(b); play(sTap); onClick() }
+        return b
+    }
+
     // ---------- меню ----------
 
     private fun showMenu() {
@@ -555,16 +709,21 @@ class MainActivity : Activity() {
         animateCoinsTo(coins)
 
         val solved = doneCache.size
-        var totalStars = 0
-        for (i in 0 until Levels.TOTAL) totalStars += starsOf(i)
         val sub = label(
             if (solved == 0) "Бесконечная игра в слова"
-            else "Пройдено уровней: $solved • ★ $totalStars",
+            else "Пройдено уровней: $solved • ★ ${totalStarsAll()}",
             14f, 0xB3FFFFFF.toInt()
         )
         column.addView(sub, LinearLayout.LayoutParams(match, wrap).also {
             it.topMargin = dp(4); it.bottomMargin = dp(10)
         })
+
+        // проверяем достижения: что-то новое открылось — сообщаем
+        val newAch = checkAchievements()
+        if (newAch != null) {
+            Toast.makeText(this, "🏆 Достижение: $newAch", Toast.LENGTH_LONG).show()
+            play(sCoin)
+        }
 
         // кнопка «Продолжить»: ведёт на последний открытый уровень,
         // если он уже пройден — на следующий; незаконченный уровень
@@ -604,6 +763,21 @@ class MainActivity : Activity() {
         })
         appear(blitzBtn, 170)
 
+        // челлендж дня: пока не выполнен — показываем кнопку
+        if (!challengeDoneToday()) {
+            val chalBtn = label("🎯 Челлендж дня", 15f, white, bold = true)
+            chalBtn.background = rounded(0x33FFFFFF, dp(2), pink, 20)
+            chalBtn.setPadding(dp(18), dp(10), dp(18), dp(10))
+            chalBtn.setOnClickListener { pop(chalBtn); play(sTap); showGame(challengeIndex(), daily = true) }
+            column.addView(chalBtn, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, wrap
+            ).also {
+                it.gravity = Gravity.CENTER
+                it.topMargin = dp(6)
+            })
+            appear(chalBtn, 200)
+        }
+
         val menu = GridView(this)
         menu.numColumns = 3
         menu.horizontalSpacing = dp(10)
@@ -629,16 +803,15 @@ class MainActivity : Activity() {
             menu.post { menu.setSelection(menuScrollPos) }
         }
 
-        // кнопка «О приложении»: окно с названием, версией и авторством
-        val aboutBtn = label("О приложении", 13f, 0xB3FFFFFF.toInt())
-        aboutBtn.background = rounded(0x33FFFFFF, dp(2), 0x59FFFFFF, 20)
-        aboutBtn.setPadding(dp(16), dp(8), dp(16), dp(8))
-        aboutBtn.setOnClickListener { pop(aboutBtn); play(sTap); showAbout() }
-        column.addView(aboutBtn, LinearLayout.LayoutParams(wrap, wrap).also {
-            it.gravity = Gravity.CENTER
-            it.topMargin = dp(8)
-        })
-        appear(aboutBtn, 200)
+        // нижний ряд: статистика, достижения, о приложении
+        val bottomRow = LinearLayout(this)
+        bottomRow.orientation = LinearLayout.HORIZONTAL
+        bottomRow.gravity = Gravity.CENTER
+        bottomRow.addView(smallButton("📊 Статистика") { showStats() })
+        bottomRow.addView(smallButton("🏆 Награды") { showAchievements() })
+        bottomRow.addView(smallButton("О приложении") { showAbout() })
+        column.addView(bottomRow, LinearLayout.LayoutParams(match, wrap).also { it.topMargin = dp(8) })
+        appear(bottomRow, 230)
 
         if (cardDoneBg == null) {
             cardDoneBg = rounded(0x30FFFFFF, dp(2), mint, 16)
@@ -654,19 +827,12 @@ class MainActivity : Activity() {
     // ---------- окно «О приложении» ----------
 
     private fun showAbout() {
-        val box = LinearLayout(this)
-        box.orientation = LinearLayout.VERTICAL
-        box.setPadding(dp(26), dp(24), dp(26), dp(8))
-        val gray = 0x8A000000.toInt()
-
-        val title = label("Слова чудес", 22f, topC, bold = true)
-        title.gravity = Gravity.START
-        box.addView(title)
+        val box = dialogShell("О приложении")
 
         val info = TextView(this)
-        info.text = "Игра-кроссворд для Android\n\nАвтор и разработчик: Sopin\nВерсия 1.1\n\n© 2026 Sopin. Все права защищены."
+        info.text = "Игра-кроссворд для Android\n\nАвтор и разработчик: Sopin\nВерсия 1.2\n\n© 2026 Sopin. Все права защищены."
         info.textSize = 15f
-        info.setTextColor(gray)
+        info.setTextColor(0x8A000000.toInt())
         box.addView(info, LinearLayout.LayoutParams(match, wrap).also { it.topMargin = dp(14) })
 
         AlertDialog.Builder(this)
@@ -815,9 +981,11 @@ class MainActivity : Activity() {
 
         for (i in themes.indices) {
             val t = themes[i]
-            val isOwned = i.toString() in owned
+            // специальная тема принадлежит игроку, когда выполнено условие-цель
+            val goldEarned = doneCache.size >= GOLD_GOAL
+            val isOwned = if (t.special) goldEarned else i.toString() in owned
             val isActive = i == themeIdx
-            val canBuy = coins >= t.price
+            val canBuy = !t.special && coins >= t.price
 
             val row = LinearLayout(this)
             row.orientation = LinearLayout.HORIZONTAL
@@ -842,7 +1010,8 @@ class MainActivity : Activity() {
             nameTv.gravity = Gravity.START
             val status = when {
                 isActive -> "Выбрана"
-                isOwned -> "Нажмите, чтобы выбрать"
+                isOwned -> if (t.special) "Получена! 🏅" else "Нажмите, чтобы выбрать"
+                t.special -> "Награда за $GOLD_GOAL уровней"
                 else -> "🪙 ${t.price}"
             }
             val statusTv = label(status, 13f, when {
@@ -868,6 +1037,11 @@ class MainActivity : Activity() {
                         applyTheme()
                         play(sTap)
                         showShop()
+                    }
+                    t.special -> {
+                        play(sWrong)
+                        shake(row)
+                        Toast.makeText(this, "Золотая тема — награда за $GOLD_GOAL пройденных уровней", Toast.LENGTH_LONG).show()
                     }
                     coins >= t.price -> {
                         coins -= t.price
@@ -907,8 +1081,8 @@ class MainActivity : Activity() {
 
     // ---------- игровой экран ----------
 
-    // blitzMode = true — раунд на время: случайный уровень, таймер, счёт
-    private fun showGame(index: Int, blitzMode: Boolean = false) {
+    // blitzMode — раунд на время; daily — челлендж дня с наградой ×2
+    private fun showGame(index: Int, blitzMode: Boolean = false, daily: Boolean = false) {
         if (!blitzMode) stopBlitzTimer()
         screen = if (blitzMode) Screen.BLITZ else Screen.GAME
         dismissReward()
@@ -916,12 +1090,13 @@ class MainActivity : Activity() {
         levelIndex = index
         level = Levels.generate(index)
         blitz = blitzMode
+        dailyChallenge = daily
         mistakes = 0
         hintsUsed = 0
         currentLen = 0
         cells.clear(); tiles.clear()
         found.clear()
-        if (!blitzMode) {
+        if (!blitzMode && !daily) {
             // запоминаем уровень для кнопки «Продолжить»
             prefs.edit().putInt("last", index).apply()
             // восстановление: если это тот же уровень, что был начат,
@@ -957,8 +1132,11 @@ class MainActivity : Activity() {
         top.orientation = LinearLayout.HORIZONTAL
         top.gravity = Gravity.CENTER_VERTICAL
         top.addView(circleButton("←") { showMenu() })
-        val title = if (blitzMode) label("На время • ${level.base}", 20f, bold = true)
-        else label("Уровень ${index + 1} • ${level.base}", 20f, bold = true)
+        val title = when {
+            blitzMode -> label("На время • ${level.base}", 20f, bold = true)
+            daily -> label("Челлендж • ${level.base}", 20f, bold = true)
+            else -> label("Уровень ${index + 1} • ${level.base}", 20f, bold = true)
+        }
         top.addView(title, LinearLayout.LayoutParams(0, wrap, 1f).also { it.marginStart = dp(10) })
         if (blitzMode) {
             // вместо подсказки — таймер
@@ -1038,7 +1216,7 @@ class MainActivity : Activity() {
         }
 
         // возвращаем найденные слова из сохранения — сразу видно состояние
-        if (!blitzMode && found.isNotEmpty()) {
+        if (!blitzMode && !daily && found.isNotEmpty()) {
             for (w in level.words) {
                 if (w.text in found) revealPlain(w)
             }
@@ -1288,6 +1466,10 @@ class MainActivity : Activity() {
             blitzScore++
             progressView.text = "Счёт: $blitzScore"
             pop(progressView)
+            prefs.edit().putInt("wordsTotal", prefs.getInt("wordsTotal", 0) + 1).apply()
+        } else if (dailyChallenge) {
+            // челлендж не пишет прогресс уровня — только счётчик слов
+            prefs.edit().putInt("wordsTotal", prefs.getInt("wordsTotal", 0) + 1).apply()
         } else {
             saveProgress()
         }
@@ -1373,8 +1555,11 @@ class MainActivity : Activity() {
                 play(sTap)
                 hintsUsed++
                 coins -= HINT_COST
-                prefs.edit().putInt("coins", coins).apply()
-                saveProgress()
+                prefs.edit()
+                    .putInt("coins", coins)
+                    .putInt("hintsTotal", prefs.getInt("hintsTotal", 0) + 1)
+                    .apply()
+                if (!dailyChallenge) saveProgress()
                 return
             }
         }
@@ -1391,22 +1576,24 @@ class MainActivity : Activity() {
         if (mistakes == 0) earned += 20
         if (hintsUsed == 0) earned += 15
         earned += stars * 5
+        if (dailyChallenge) earned *= 2
 
-        val bestStars = max(starsOf(levelIndex), stars)
-        markDone(levelIndex)
-        starsCache[levelIndex] = bestStars
-        coins += earned
-        // копии изменяемых наборов: SharedPreferences нельзя отдавать живые ссылки;
-        // уровень завершён — сохранение хода больше не нужно
-        prefs.edit()
-            .putStringSet("done", HashSet(doneCache))
-            .putInt("s_$levelIndex", bestStars)
-            .putInt("coins", coins)
-            .putInt("sav_idx", -1)
-            .apply()
+        val ed = prefs.edit()
+        if (dailyChallenge) {
+            // челлендж выполнен — отмечаем день, кампанию не трогаем
+            ed.putString("chalDay", todayStr())
+        } else {
+            val bestStars = max(starsOf(levelIndex), stars)
+            markDone(levelIndex)
+            starsCache[levelIndex] = bestStars
+            ed.putStringSet("done", HashSet(doneCache))
+                .putInt("s_$levelIndex", bestStars)
+                .putInt("sav_idx", -1)
+        }
+        ed.putInt("coins", coins).apply()
 
         // в следующий раз меню откроется на следующем уровне
-        scrollToIndex = levelIndex + 1
+        if (!dailyChallenge) scrollToIndex = levelIndex + 1
 
         clearSway()
 
@@ -1461,25 +1648,41 @@ class MainActivity : Activity() {
             start()
         }
 
-        val msg = label("Следующий уровень ждёт!", 14f, 0xB3FFFFFF.toInt())
+        val msg = label(
+            if (dailyChallenge) "Челлендж выполнен! Награда ×2 🎯"
+            else "Следующий уровень ждёт!",
+            14f, 0xB3FFFFFF.toInt()
+        )
         msg.alpha = 0f
         box.addView(msg, LinearLayout.LayoutParams(match, wrap).also { it.topMargin = dp(10) })
         animateLayered(msg) { alpha(1f).setStartDelay(850).setDuration(250) }
 
-        val dialog = AlertDialog.Builder(this)
-            .setView(box)
-            .setPositiveButton("Дальше") { _, _ ->
-                rewardDialog = null
-                removeConfetti()
-                showGame(min(levelIndex + 1, Levels.TOTAL - 1))
-            }
-            .setNegativeButton("В меню") { _, _ ->
-                rewardDialog = null
-                removeConfetti()
-                showMenu()
-            }
-            .setCancelable(false)
-            .show()
+        val dialog = if (dailyChallenge) {
+            AlertDialog.Builder(this)
+                .setView(box)
+                .setPositiveButton("В меню") { _, _ ->
+                    rewardDialog = null
+                    removeConfetti()
+                    showMenu()
+                }
+                .setCancelable(false)
+                .show()
+        } else {
+            AlertDialog.Builder(this)
+                .setView(box)
+                .setPositiveButton("Дальше") { _, _ ->
+                    rewardDialog = null
+                    removeConfetti()
+                    showGame(min(levelIndex + 1, Levels.TOTAL - 1))
+                }
+                .setNegativeButton("В меню") { _, _ ->
+                    rewardDialog = null
+                    removeConfetti()
+                    showMenu()
+                }
+                .setCancelable(false)
+                .show()
+        }
         rewardDialog = dialog
         dialog.window?.decorView?.alpha = 0f
         dialog.window?.decorView?.animate()?.alpha(1f)?.setDuration(250)?.start()
