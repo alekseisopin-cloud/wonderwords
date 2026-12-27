@@ -22,15 +22,18 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Установка Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
       - name: Подготовка ключа подписи
         env:
           KEYSTORE: ${{ secrets.KEYSTORE_BASE64 }}
         run: echo "$KEYSTORE" | base64 -d > app/keystore.jks
 
       - name: Сборка релизного APK
-        run: |
-          chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
+        run: gradle assembleRelease --no-daemon
 
       - name: Сохранение APK
         uses: actions/upload-artifact@v4
