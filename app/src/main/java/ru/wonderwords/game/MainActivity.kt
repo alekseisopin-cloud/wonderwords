@@ -462,8 +462,11 @@ class MainActivity : Activity() {
                 cont.setPadding(dp(18), dp(10), dp(18), dp(10))
                 cont.setOnClickListener { pop(cont); play(sTap); showGame(next) }
                 column.addView(cont, LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, wrap, Gravity.CENTER
-                ).also { it.topMargin = dp(8) })
+                    ViewGroup.LayoutParams.WRAP_CONTENT, wrap
+                ).also {
+                    it.gravity = Gravity.CENTER
+                    it.topMargin = dp(8)
+                })
                 appear(cont, 140)
             }
         }
