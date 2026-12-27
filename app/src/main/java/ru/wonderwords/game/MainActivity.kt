@@ -506,6 +506,17 @@ class MainActivity : Activity() {
             menu.post { menu.setSelection(menuScrollPos) }
         }
 
+        // кнопка «О приложении»: окно с названием, версией и авторством
+        val aboutBtn = label("О приложении", 13f, 0xB3FFFFFF.toInt())
+        aboutBtn.background = rounded(0x33FFFFFF, dp(2), 0x59FFFFFF, 20)
+        aboutBtn.setPadding(dp(16), dp(8), dp(16), dp(8))
+        aboutBtn.setOnClickListener { pop(aboutBtn); play(sTap); showAbout() }
+        column.addView(aboutBtn, LinearLayout.LayoutParams(wrap, wrap).also {
+            it.gravity = Gravity.CENTER
+            it.topMargin = dp(8)
+        })
+        appear(aboutBtn, 200)
+
         if (cardDoneBg == null) {
             cardDoneBg = rounded(0x30FFFFFF, dp(2), mint, 16)
             cardLockedBg = rounded(0x14FFFFFF, dp(1), 0x40FFFFFF, 16)
@@ -515,6 +526,30 @@ class MainActivity : Activity() {
         column.alpha = 0f
         column.animate().alpha(1f).setDuration(250).setInterpolator(decelerate).start()
         setContentView(root)
+    }
+
+    // ---------- окно «О приложении» ----------
+
+    private fun showAbout() {
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(26), dp(24), dp(26), dp(8))
+        val gray = 0x8A000000.toInt()
+
+        val title = label("Слова чудес", 22f, topC, bold = true)
+        title.gravity = Gravity.START
+        box.addView(title)
+
+        val info = TextView(this)
+        info.text = "Игра-кроссворд для Android\n\nАвтор и разработчик: Sopin\nВерсия 1.0\n\n© 2026 Sopin. Все права защищены."
+        info.textSize = 15f
+        info.setTextColor(gray)
+        box.addView(info, LinearLayout.LayoutParams(match, wrap).also { it.topMargin = dp(14) })
+
+        AlertDialog.Builder(this)
+            .setView(box)
+            .setPositiveButton("Закрыть", null)
+            .show()
     }
 
     private fun animateCoinsTo(target: Int) {
