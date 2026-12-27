@@ -118,6 +118,10 @@ class MainActivity : Activity() {
     private var shownCoins = 0
     private var coinAnim: ValueAnimator? = null
 
+    // экран приветствия
+    private var splashPulse: ValueAnimator? = null
+    private var splashOn = false
+
     private var levelIndex = 0
     private lateinit var level: Level
     private var mistakes = 0
@@ -201,13 +205,14 @@ class MainActivity : Activity() {
             null
         }
         window.statusBarColor = topC
-        showMenu()
+        showSplash()
     }
 
     override fun onDestroy() {
         sway?.cancel()
         coinAnim?.cancel()
         blitzTime?.cancel()
+        splashPulse?.cancel()
         soundPool?.release()
         soundPool = null
         dismissReward()
@@ -760,10 +765,79 @@ class MainActivity : Activity() {
         return b
     }
 
+    // ---------- экран приветствия ----------
+
+    private fun showSplash() {
+        screen = Screen.MENU
+        splashOn = true
+        window.statusBarColor = topC
+
+        val root = FrameLayout(this)
+        root.background = gradient()
+        addDecor(root)
+
+        val column = LinearLayout(this)
+        column.orientation = LinearLayout.VERTICAL
+        column.gravity = Gravity.CENTER
+        root.addView(column, FrameLayout.LayoutParams(match, match))
+
+        // логотип: белая плитка с первой буквой названия — как иконка на рабочем столе
+        val logo = label("С", 46f, topC, bold = true)
+        logo.background = gradientRound(white, c("#DDE3F0"), 34)
+        logo.elevation = dp(8).toFloat()
+        logo.setShadowLayer(dp(2).toFloat(), 0f, dp(3).toFloat(), 0x33000000)
+        column.addView(logo, LinearLayout.LayoutParams(dp(112), dp(112)).also {
+            it.gravity = Gravity.CENTER
+        })
+
+        val title = label("Слова чудес", 30f, bold = true)
+        column.addView(title, LinearLayout.LayoutParams(match, wrap).also { it.topMargin = dp(18) })
+
+        val sub = label("Бесконечная игра в слова", 14f, 0xB3FFFFFF.toInt())
+        column.addView(sub, LinearLayout.LayoutParams(match, wrap).also { it.topMargin = dp(4) })
+
+        val author = label("Sopin © 2026", 12f, 0x66FFFFFF.toInt())
+        root.addView(author, FrameLayout.LayoutParams(wrap, wrap, Gravity.BOTTOM or Gravity.CENTER).also {
+            it.bottomMargin = dp(28)
+        })
+
+        logo.alpha = 0f; logo.scaleX = 0.3f; logo.scaleY = 0.3f
+        animateLayered(logo) {
+            alpha(1f).scaleX(1f).scaleY(1f)
+                .setDuration(420).setInterpolator(starInterp)
+        }
+        appear(title, 350)
+        appear(sub, 500)
+        appear(author, 650)
+
+        // мягкая пульсация логотипа, пока экран не сменился
+        splashPulse = ValueAnimator.ofFloat(1f, 1.06f, 1f).apply {
+            duration = 1400
+            repeatCount = ValueAnimator.INFINITE
+            startDelay = 600
+            addUpdateListener { a ->
+                val s = a.animatedValue as Float
+                logo.scaleX = s; logo.scaleY = s
+            }
+            start()
+        }
+
+        // праздничный залп конфетти при запуске
+        confetti = ConfettiView().also { root.addView(it, FrameLayout.LayoutParams(match, match)) }
+        confetti?.burst()
+
+        root.postDelayed({
+            if (splashOn) showMenu()
+        }, 2300)
+        setContentView(root)
+    }
+
     // ---------- меню ----------
 
     private fun showMenu() {
         screen = Screen.MENU
+        splashOn = false
+        splashPulse?.cancel(); splashPulse = null
         clearSway()
         removeConfetti()
         dismissReward()
@@ -950,7 +1024,7 @@ class MainActivity : Activity() {
         val box = dialogShell("О приложении")
 
         val info = TextView(this)
-        info.text = "Игра-кроссворд для Android\n\nАвтор и разработчик: Sopin\nВерсия 1.3\n\n© 2026 Sopin. Все права защищены."
+        info.text = "Игра-кроссворд для Android\n\nАвтор и разработчик: Sopin\nВерсия 1.4\n\n© 2026 Sopin. Все права защищены."
         info.textSize = 15f
         info.setTextColor(0x8A000000.toInt())
         box.addView(info, LinearLayout.LayoutParams(match, wrap).also { it.topMargin = dp(14) })
