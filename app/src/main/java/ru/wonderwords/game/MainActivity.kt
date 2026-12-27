@@ -4,6 +4,7 @@ import android.animation.ValueAnimator
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Canvas
 import android.graphics.Color
@@ -77,6 +78,11 @@ class MainActivity : Activity() {
     private val HINT_COST = 25
     private val BLITZ_SECONDS = 60
     private val GOLD_GOAL = 20
+
+    // коды запросов к системному выбору файла
+    private val REQ_EXPORT = 41
+    private val REQ_IMPORT = 42
+    private const val SAVE_MAGIC = "wonderwords_save_v1"
 
     private val density: Float by lazy { resources.displayMetrics.density }
 
@@ -215,6 +221,16 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK || data == null) return
+        val uri = data.data ?: return
+        when (requestCode) {
+            REQ_EXPORT -> exportTo(uri)
+            REQ_IMPORT -> importFrom(uri)
+        }
+    }
+
     // ---------- тема ----------
 
     private fun applyTheme() {
@@ -313,6 +329,101 @@ class MainActivity : Activity() {
         Toast.makeText(this, "Ежедневный бонус: 🪙 +$reward (серия: $streak дн.)", Toast.LENGTH_LONG).show()
         play(sCoin)
         return true
+    }
+
+    // ---------- экспорт и импорт прогресса ----------
+
+    // открывает системное окно «Сохранить файл»: игрок выбирает место (например, Загрузки)
+    private fun exportProgress() {
+        try {
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TITLE, "wonderwords_progress.txt")
+            }
+            startActivityForResult(intent, REQ_EXPORT)
+        } catch (_: Exception) {
+            Toast.makeText(this, "Менеджер файлов недоступен", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun exportTo(uri: android.net.Uri) {
+        try {
+            val sb = StringBuilder()
+            sb.append(SAVE_MAGIC).append('\n')
+            for ((k, v) in prefs.all) {
+                when (v) {
+                    is Int -> sb.append("i ").append(k).append(' ').append(v).append('\n')
+                    is Boolean -> sb.append("b ").append(k).append(' ').append(v).append('\n')
+                    is String -> sb.append("s ").append(k).append(' ').append(v).append('\n')
+                    is Set<*> -> sb.append("m ").append(k).append(' ')
+                        .append((v as Set<*>).filterNotNull().joinToString(",")).append('\n')
+                    is Long -> sb.append("l ").append(k).append(' ').append(v).append('\n')
+                    is Float -> sb.append("f ").append(k).append(' ').append(v).append('\n')
+                }
+            }
+            contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(sb.toString().toByteArray(Charsets.UTF_8))
+            }
+            Toast.makeText(this, "Прогресс сохранён в файл 💾", Toast.LENGTH_SHORT).show()
+            play(sCoin)
+        } catch (_: Exception) {
+            Toast.makeText(this, "Не удалось сохранить файл", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun importProgress() {
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+            }
+            startActivityForResult(intent, REQ_IMPORT)
+        } catch (_: Exception) {
+            Toast.makeText(this, "Менеджер файлов недоступен", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun importFrom(uri: android.net.Uri) {
+        try {
+            val text = contentResolver.openInputStream(uri)?.use {
+                it.readBytes().toString(Charsets.UTF_8)
+            } ?: ""
+            val lines = text.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+            if (lines.firstOrNull() != SAVE_MAGIC) {
+                Toast.makeText(this, "Это не файл прогресса игры", Toast.LENGTH_SHORT).show()
+                play(sWrong)
+                return
+            }
+            val ed = prefs.edit()
+            for (line in lines.drop(1)) {
+                val parts = line.split(" ", limit = 3)
+                if (parts.size < 3) continue
+                when (parts[0]) {
+                    "i" -> parts[2].toIntOrNull()?.let { ed.putInt(parts[1], it) }
+                    "b" -> ed.putBoolean(parts[1], parts[2] == "true")
+                    "s" -> ed.putString(parts[1], parts[2])
+                    "m" -> ed.putStringSet(
+                        parts[1],
+                        HashSet(parts[2].split(',').filter { it.isNotEmpty() })
+                    )
+                    "l" -> parts[2].toLongOrNull()?.let { ed.putLong(parts[1], it) }
+                    "f" -> parts[2].toFloatOrNull()?.let { ed.putFloat(parts[1], it) }
+                }
+            }
+            ed.apply()
+            // перечитываем всё в переменные и перерисовываем меню
+            coins = prefs.getInt("coins", 0)
+            owned = (prefs.getStringSet("owned", setOf("0")) ?: setOf("0")).toMutableSet()
+            themeIdx = prefs.getInt("theme", 0)
+            soundOn = prefs.getBoolean("sound", true)
+            applyTheme()
+            Toast.makeText(this, "Прогресс восстановлен! 📂", Toast.LENGTH_LONG).show()
+            play(sWin)
+            showMenu()
+        } catch (_: Exception) {
+            Toast.makeText(this, "Не удалось прочитать файл", Toast.LENGTH_SHORT).show()
+        }
     }
 
     // ---------- помощники ----------
@@ -811,7 +922,16 @@ class MainActivity : Activity() {
         bottomRow.addView(smallButton("🏆 Награды") { showAchievements() })
         bottomRow.addView(smallButton("О приложении") { showAbout() })
         column.addView(bottomRow, LinearLayout.LayoutParams(match, wrap).also { it.topMargin = dp(8) })
+
+        // ряд резервного копирования: сохранить прогресс в файл и загрузить обратно
+        val backupRow = LinearLayout(this)
+        backupRow.orientation = LinearLayout.HORIZONTAL
+        backupRow.gravity = Gravity.CENTER
+        backupRow.addView(smallButton("💾 Сохранить") { exportProgress() })
+        backupRow.addView(smallButton("📂 Загрузить") { importProgress() })
+        column.addView(backupRow, LinearLayout.LayoutParams(match, wrap).also { it.topMargin = dp(6) })
         appear(bottomRow, 230)
+        appear(backupRow, 260)
 
         if (cardDoneBg == null) {
             cardDoneBg = rounded(0x30FFFFFF, dp(2), mint, 16)
@@ -830,7 +950,7 @@ class MainActivity : Activity() {
         val box = dialogShell("О приложении")
 
         val info = TextView(this)
-        info.text = "Игра-кроссворд для Android\n\nАвтор и разработчик: Sopin\nВерсия 1.2\n\n© 2026 Sopin. Все права защищены."
+        info.text = "Игра-кроссворд для Android\n\nАвтор и разработчик: Sopin\nВерсия 1.3\n\n© 2026 Sopin. Все права защищены."
         info.textSize = 15f
         info.setTextColor(0x8A000000.toInt())
         box.addView(info, LinearLayout.LayoutParams(match, wrap).also { it.topMargin = dp(14) })
