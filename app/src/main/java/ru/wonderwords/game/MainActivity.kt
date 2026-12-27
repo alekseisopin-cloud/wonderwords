@@ -1011,7 +1011,7 @@ class MainActivity : Activity() {
         val box = dialogShell("О приложении")
 
         val info = TextView(this)
-        info.text = "Игра-кроссворд для Android\n\nАвтор и разработчик: Sopin\nВерсия 1.6\n\n© 2026 Sopin. Все права защищены."
+        info.text = "Игра-кроссворд для Android\n\nАвтор и разработчик: Sopin\nВерсия 1.0.0\n\n© 2026 Sopin. Все права защищены."
         info.textSize = 15f
         info.setTextColor(0x8A000000.toInt())
         box.addView(info, LinearLayout.LayoutParams(match, wrap).also { it.topMargin = dp(14) })
